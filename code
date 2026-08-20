@@ -1,0 +1,333 @@
+"""
+Professional Register / Login Web App (Flask + HTML + CSS) for Google Colab
+------------------------------------------------------------------------------
+HOW TO RUN IN GOOGLE COLAB:
+1. Paste this ENTIRE file into a single Colab cell.
+2. Run the cell.
+3. A clickable link/button will appear (via Colab's port proxy) — click it
+   to open your professional Register/Login website in a new browser tab.
+
+No ngrok, no account signup needed — uses Colab's built-in
+`google.colab.output.serve_kernel_port_as_window`.
+
+Pages:
+  /register        -> First Name, Last Name, Email, City, Province, Password
+  /login            -> Email, Password (+ "Forgot Password?" link)
+  /forgot-password  -> Email, New Password, Confirm Password
+  /welcome          -> "Thank you" + full submitted data
+"""
+
+import threading
+from flask import Flask, request, session, redirect, url_for, render_template_string
+
+app = Flask(__name__)
+app.secret_key = "change-this-secret-key"
+
+# In-memory "database": email -> user details
+users = {
+    "docterrizwan986@gmail.com": {
+        "first_name": "Rizwan",
+        "last_name": "Doctor",
+        "email": "docterrizwan986@gmail.com",
+        "city": "Lodhran",
+        "province": "Punjab",
+        "password": "admin123",
+    }
+}
+
+# ---------------------------------------------------------------------------
+# Shared CSS (professional look: gradient background, card, modern font)
+# ---------------------------------------------------------------------------
+BASE_CSS = """
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    min-height: 100vh;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-family: 'Poppins', sans-serif;
+    background: linear-gradient(135deg, #6366f1 0%, #8b5cf6 50%, #ec4899 100%);
+    padding: 20px;
+  }
+  .card {
+    background: #ffffff;
+    width: 100%;
+    max-width: 420px;
+    border-radius: 16px;
+    padding: 40px 36px;
+    box-shadow: 0 20px 50px rgba(0,0,0,0.25);
+  }
+  .card h1 {
+    margin: 0 0 6px;
+    font-size: 26px;
+    font-weight: 700;
+    color: #1f2937;
+    text-align: center;
+  }
+  .card p.subtitle {
+    margin: 0 0 28px;
+    text-align: center;
+    color: #6b7280;
+    font-size: 14px;
+  }
+  label {
+    display: block;
+    font-size: 13px;
+    font-weight: 500;
+    color: #374151;
+    margin-bottom: 6px;
+    margin-top: 16px;
+  }
+  input[type=text], input[type=email], input[type=password] {
+    width: 100%;
+    padding: 12px 14px;
+    border: 1.5px solid #e5e7eb;
+    border-radius: 10px;
+    font-size: 14px;
+    font-family: 'Poppins', sans-serif;
+    transition: border-color .2s;
+    outline: none;
+  }
+  input:focus { border-color: #8b5cf6; }
+  button.btn {
+    width: 100%;
+    margin-top: 26px;
+    padding: 13px;
+    border: none;
+    border-radius: 10px;
+    background: linear-gradient(135deg, #6366f1, #8b5cf6);
+    color: #fff;
+    font-size: 15px;
+    font-weight: 600;
+    font-family: 'Poppins', sans-serif;
+    cursor: pointer;
+    transition: opacity .2s;
+  }
+  button.btn:hover { opacity: .9; }
+  .links {
+    text-align: center;
+    margin-top: 18px;
+    font-size: 13px;
+  }
+  .links a {
+    color: #6366f1;
+    text-decoration: none;
+    font-weight: 500;
+  }
+  .links a:hover { text-decoration: underline; }
+  .divider { margin: 10px 0; color: #9ca3af; }
+  .error {
+    background: #fef2f2;
+    color: #b91c1c;
+    border: 1px solid #fecaca;
+    padding: 10px 14px;
+    border-radius: 8px;
+    font-size: 13px;
+    margin-top: 16px;
+  }
+  .success {
+    background: #f0fdf4;
+    color: #15803d;
+    border: 1px solid #bbf7d0;
+    padding: 10px 14px;
+    border-radius: 8px;
+    font-size: 13px;
+    margin-top: 16px;
+  }
+  .info-row {
+    display: flex;
+    justify-content: space-between;
+    padding: 12px 0;
+    border-bottom: 1px solid #f3f4f6;
+    font-size: 14px;
+  }
+  .info-row span:first-child { color: #6b7280; font-weight: 500; }
+  .info-row span:last-child { color: #1f2937; font-weight: 600; }
+  .thank-icon {
+    width: 64px; height: 64px; border-radius: 50%;
+    background: linear-gradient(135deg, #6366f1, #8b5cf6);
+    display: flex; align-items: center; justify-content: center;
+    margin: 0 auto 16px; color: #fff; font-size: 30px;
+  }
+</style>
+"""
+
+# ---------------------------------------------------------------------------
+# Templates
+# ---------------------------------------------------------------------------
+REGISTER_HTML = BASE_CSS + """
+<div class="card">
+  <h1>Create Account</h1>
+  <p class="subtitle">Register to get started</p>
+  <form method="POST">
+    <label>First Name</label>
+    <input type="text" name="first_name" required>
+    <label>Last Name</label>
+    <input type="text" name="last_name" required>
+    <label>Email</label>
+    <input type="email" name="email" required>
+    <label>City</label>
+    <input type="text" name="city" required>
+    <label>Province</label>
+    <input type="text" name="province" required>
+    <label>Password</label>
+    <input type="password" name="password" required>
+    <button class="btn" type="submit">Register</button>
+  </form>
+  {% if error %}<div class="error">{{ error }}</div>{% endif %}
+  <div class="links">Already have an account? <a href="/login">Login</a></div>
+</div>
+"""
+
+LOGIN_HTML = BASE_CSS + """
+<div class="card">
+  <h1>Welcome Back</h1>
+  <p class="subtitle">Login to your account</p>
+  <form method="POST">
+    <label>Email</label>
+    <input type="email" name="email" required>
+    <label>Password</label>
+    <input type="password" name="password" required>
+    <button class="btn" type="submit">Login</button>
+  </form>
+  {% if error %}<div class="error">{{ error }}</div>{% endif %}
+  {% if success %}<div class="success">{{ success }}</div>{% endif %}
+  <div class="links">
+    <a href="/forgot-password">Forgot Password?</a>
+    <div class="divider">•</div>
+    New here? <a href="/register">Create an account</a>
+  </div>
+</div>
+"""
+
+FORGOT_HTML = BASE_CSS + """
+<div class="card">
+  <h1>Reset Password</h1>
+  <p class="subtitle">Enter your email and a new password</p>
+  <form method="POST">
+    <label>Email</label>
+    <input type="email" name="email" required>
+    <label>New Password</label>
+    <input type="password" name="new_password" required>
+    <label>Confirm Password</label>
+    <input type="password" name="confirm_password" required>
+    <button class="btn" type="submit">Reset Password</button>
+  </form>
+  {% if error %}<div class="error">{{ error }}</div>{% endif %}
+  <div class="links"><a href="/login">Back to Login</a></div>
+</div>
+"""
+
+WELCOME_HTML = BASE_CSS + """
+<div class="card">
+  <div class="thank-icon">&#10003;</div>
+  <h1>Thank You!</h1>
+  <p class="subtitle">Your information has been submitted</p>
+  <div class="info-row"><span>First Name</span><span>{{ user.first_name }}</span></div>
+  <div class="info-row"><span>Last Name</span><span>{{ user.last_name }}</span></div>
+  <div class="info-row"><span>Email</span><span>{{ user.email }}</span></div>
+  <div class="info-row"><span>City</span><span>{{ user.city }}</span></div>
+  <div class="info-row"><span>Province</span><span>{{ user.province }}</span></div>
+  <div class="info-row"><span>Password</span><span>{{ user.password }}</span></div>
+  <a href="/login"><button class="btn" style="margin-top:24px;">Logout</button></a>
+</div>
+"""
+
+# ---------------------------------------------------------------------------
+# Routes
+# ---------------------------------------------------------------------------
+@app.route("/")
+def home():
+    return redirect(url_for("login"))
+
+
+@app.route("/register", methods=["GET", "POST"])
+def register():
+    error = None
+    if request.method == "POST":
+        f = request.form.get("first_name", "").strip()
+        l = request.form.get("last_name", "").strip()
+        e = request.form.get("email", "").strip()
+        c = request.form.get("city", "").strip()
+        p = request.form.get("province", "").strip()
+        pw = request.form.get("password", "").strip()
+
+        if not all([f, l, e, c, p, pw]):
+            error = "Please fill all fields."
+        elif e in users:
+            error = "This email is already registered."
+        else:
+            users[e] = {"first_name": f, "last_name": l, "email": e,
+                        "city": c, "province": p, "password": pw}
+            return redirect(url_for("login", success="Registration successful! Please login."))
+
+    return render_template_string(REGISTER_HTML, error=error)
+
+
+@app.route("/login", methods=["GET", "POST"])
+def login():
+    error = None
+    success = request.args.get("success")
+    if request.method == "POST":
+        e = request.form.get("email", "").strip()
+        pw = request.form.get("password", "").strip()
+
+        if e not in users:
+            error = "No account found with this email."
+        elif users[e]["password"] != pw:
+            error = "Incorrect password. Use 'Forgot Password?' to reset it."
+        else:
+            session["email"] = e
+            return redirect(url_for("welcome"))
+
+    return render_template_string(LOGIN_HTML, error=error, success=success)
+
+
+@app.route("/forgot-password", methods=["GET", "POST"])
+def forgot_password():
+    error = None
+    if request.method == "POST":
+        e = request.form.get("email", "").strip()
+        p1 = request.form.get("new_password", "").strip()
+        p2 = request.form.get("confirm_password", "").strip()
+
+        if e not in users:
+            error = "No account found with this email."
+        elif not p1 or not p2:
+            error = "Please fill both password fields."
+        elif p1 != p2:
+            error = "Passwords do not match."
+        else:
+            users[e]["password"] = p1
+            return redirect(url_for("login", success="Password reset successful! Please login."))
+
+    return render_template_string(FORGOT_HTML, error=error)
+
+
+@app.route("/welcome")
+def welcome():
+    email = session.get("email")
+    if not email or email not in users:
+        return redirect(url_for("login"))
+    return render_template_string(WELCOME_HTML, user=users[email])
+
+
+# ---------------------------------------------------------------------------
+# Run Flask inside Colab (via Colab's port proxy — no ngrok needed)
+# ---------------------------------------------------------------------------
+def run_app():
+    app.run(port=5000)
+
+
+threading.Thread(target=run_app, daemon=True).start()
+
+try:
+    from google.colab import output
+    output.serve_kernel_port_as_window(5000)
+except ImportError:
+    # Not running in Colab (e.g. local Jupyter) — open manually at:
+    print("Open this URL in your browser: http://127.0.0.1:5000")
